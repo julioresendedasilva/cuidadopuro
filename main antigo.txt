@@ -1,0 +1,183 @@
+from fastapi import FastAPI, HTTPException, Depends
+from sqlalchemy.orm import Session
+from typing import List
+import models
+import schemas
+from database import SessionLocal, engine
+
+
+# Criar as tabelas no banco
+models.Base.metadata.create_all(bind=engine)
+
+
+# Criar a aplicação FastAPI
+app = FastAPI(
+    title="API do Projeto Cuidado Puro",
+    description="Sistema completo para controlar clientes",
+    version="1.0.0"  # Atualizamos a versão!
+)
+
+
+# Dependência para obter a sessão do banco
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+# ==================== ENDPOINTS EXISTENTES ====================
+
+
+@app.get("/")
+def home():
+    """Página inicial - Agora com mais opções!"""
+    return {
+        "mensagem": "Bem-vindo à API do Cuidado Puro! ",
+        "endpoints_disponiveis": {
+            "GET /Clientes": "Listar todos os Clientes",
+            "GET /Clientes/{id}": "Buscar um Cliente específico",
+            "GET /Clientes/busca/{nome}": "Buscar Cliente por nome",
+            "POST /Cuidadores": "Cadastrar um novo Cliente",
+            "PUT /Cuidadores/{id}": "ATUALIZAR um Cliente existente  NOVO",
+            "DELETE /Cuidadores/{id}": "REMOVER um Cliente"
+        }
+    } 
+
+
+@app.post("/Clientes", response_model=schemas.ClienteResponse, status_code=201)
+def cadastro_cliente(cliente: schemas.ClienteCreate, db: Session = Depends(get_db)):
+    """POST - Cadastrar um novo produto"""
+    db_cliente = models.Cliente(
+        nome=cliente.nome,
+        rg=cliente.rg,
+        cpf=cliente.cpf,
+        endereco=cliente.endereco,
+        telefone=cliente.telefone,
+        idade=cliente.idade,
+        diaria=cliente.diaria,
+        email=cliente.email,
+        senha=cliente.senha        
+    )
+    
+    db.add(db_cliente)
+    db.commit()
+    db.refresh(db_cliente)
+    return db_cliente
+
+
+@app.get("/Clientes", response_model=List[schemas.ClienteResponse])
+def listar_clientes(db: Session = Depends(get_db)):
+    """GET - Listar todos os Clientes"""
+    return db.query(models.Cliente).all()
+
+
+@app.get("/Clientes/{cliente_id}", response_model=schemas.ClienteResponse)
+def buscar_cliente(cliente_id: int, db: Session = Depends(get_db)):
+    """GET - Buscar um produto pelo ID"""
+    cliente = db.query(models.Cliente).filter(models.Cliente.id == cliente_id).first()
+    if not cliente:
+        raise HTTPException(status_code=404, detail="Cliente não encontrado!")
+    return cliente
+
+
+@app.get("/Clientes/Busca/{nome}")
+def buscar_por_nome(nome: str, db: Session = Depends(get_db)):
+    """GET - Buscar clientes pelo nome"""
+    clientes = db.query(models.Cliente).filter(
+        models.Cliente.nome.ilike(f"%{nome}%")
+    ).all()
+    return clientes
+
+
+# ==================== NOVOS ENDPOINTS - PUT E DELETE ====================
+
+
+@app.put("/Clientes/{cliente_id}", response_model=schemas.ClienteResponse)
+def atualizar_cliente(
+    cliente_id: int,
+    cliente_update: schemas.ClienteUpdate,
+    db: Session = Depends(get_db)
+):
+    """
+    PUT - ATUALIZAR um produto existente 
+   
+    Exemplo de uso:
+    {
+        "preco": 28.90,
+        "quantidade": 20
+    }
+   
+    Ou para atualizar tudo:
+    {
+        "nome": "Arroz Parboilizado 5kg",
+        "preco": 32.50,
+        "quantidade": 15
+    }
+    """
+   
+    # 1º Passo: Procurar o produto no banco
+    cliente = db.query(models.Cliente).filter(models.Cliente.id == cliente_id).first()
+   
+    # 2º Passo: Verificar se o produto existe
+    if not cliente:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Cliente com ID {cliente_id} não encontrado! "
+        )
+   
+    # 3º Passo: Atualizar APENAS os campos que foram enviados
+    # O método dict() transforma nosso schema em dicionário
+    # exclude_unset=True ignora campos que não foram enviados
+    update_data = cliente_update.dict(exclude_unset=True)
+   
+    print(f" Atualizando Cliente {cliente_id} com: {update_data}")
+   
+    # 4º Passo: Aplicar as mudanças
+    for campo, valor in update_data.items():
+        setattr(cliente, campo, valor)
+   
+    # 5º Passo: Salvar no banco
+    db.commit()
+    db.refresh(cliente)
+   
+    # 6º Passo: Retornar o produto atualizado
+    return cliente
+
+
+
+
+@app.delete("/Cliente/{cliente_id}")
+def deletar_cliente(cliente_id: int, db: Session = Depends(get_db)):
+    """
+    DELETE - REMOVER um produto do sistema 
+   
+    Cuidado: Esta operação NÃO TEM VOLTA!
+    Uma vez deletado, o produto some do banco.
+    """
+   
+    # 1º Passo: Procurar o produto
+    cliente = db.query(models.Cliente).filter(models.Cliente.id == cliente_id).first()
+   
+    # 2º Passo: Verificar se existe
+    if not cliente:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Cliente com ID {cliente_id} não encontrado! Não dá pra deletar o que não existe."
+        )
+   
+    # 3º Passo: Guardar informações para a mensagem de confirmação
+    nome_cliente = cliente.nome
+   
+    # 4º Passo: DELETAR o produto (é sério, não tem volta!)
+    db.delete(cliente)
+    db.commit()
+   
+    # 5º Passo: Retornar mensagem de sucesso
+    return {
+        "mensagem": f" Cliente '{nome_cliente}' (ID: {cliente_id}) foi removido com sucesso!",
+        "detalhes": "Operação de DELETE concluída. O produto não está mais no sistema."
+    }
+
+
